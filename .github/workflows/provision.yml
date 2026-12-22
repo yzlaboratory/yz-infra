@@ -32,7 +32,6 @@ jobs:
       TF_STATE_REGION: ${{ vars.TF_STATE_REGION }}
       SSH_PUBLIC_KEY: ${{ vars.SSH_PUBLIC_KEY }}
       TF_VAR_dns_zone: ${{ vars.DNS_ZONE }}
-      TF_VAR_ses_dkim_tokens: ${{ vars.SES_DKIM_TOKENS }}
       TF_VAR_ssh_public_key_path: /tmp/yz-infra-ssh.pub
       TF_VAR_ssh_source_cidrs: "[]"
 

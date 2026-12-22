@@ -26,5 +26,3 @@ labels = {
 
 dns_zone      = "yzlaboratory.dev"
 app_subdomain = "auth"
-
-ses_dkim_tokens = []

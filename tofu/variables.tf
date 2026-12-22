@@ -132,15 +132,3 @@ variable "app_subdomain" {
   type        = string
   default     = "auth"
 }
-
-variable "ses_mail_subdomain" {
-  description = "Subdomain used by the SES sending identity."
-  type        = string
-  default     = "mail"
-}
-
-variable "ses_dkim_tokens" {
-  description = "SES DKIM tokens whose CNAME records should exist under the SES mail subdomain."
-  type        = list(string)
-  default     = []
-}

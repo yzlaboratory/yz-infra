@@ -151,18 +151,15 @@ The operator identity needs `s3:ListBucket` and `s3:GetBucketLocation` on the bu
 
 ### DNS
 
-OpenTofu manages:
+OpenTofu manages the `auth.<dns_zone>` A/AAAA records, using the server's current IPv4/IPv6 addresses.
 
-- `auth.<dns_zone>` A/AAAA records, using the server's current IPv4/IPv6 addresses
-- the SES DKIM CNAMEs for `<ses_mail_subdomain>.<dns_zone>`
-
-`dns_zone`, `app_subdomain`, `ses_mail_subdomain`, and `ses_dkim_tokens` are variables. The existing records were imported into state, so the first plan is a no-op. `PORKBUN_API_KEY` and `PORKBUN_SECRET_KEY` are GitHub secrets used by plan/apply.
+`dns_zone` and `app_subdomain` are variables. The existing records were imported into state, so the first plan is a no-op. SES identity, DKIM, MAIL FROM, and DMARC records belong to the app repo's own DNS root; `PORKBUN_API_KEY` and `PORKBUN_SECRET_KEY` are GitHub secrets used by plan/apply.
 
 ### Provisioning workflow
 
 `Provision infra` runs a plan on pushes under `tofu/**` and applies only from a manual `workflow_dispatch` with `apply=true`. It uses GitHub OIDC to assume a role scoped to the state bucket; no long-lived AWS keys are stored.
 
-Required repository variables: `AWS_ROLE_ARN`, `TF_STATE_BUCKET`, `TF_STATE_REGION`, `SSH_PUBLIC_KEY`, `DNS_ZONE`, and `SES_DKIM_TOKENS` (a JSON list, for example `["abc123","def456"]`).
+Required repository variables: `AWS_ROLE_ARN`, `TF_STATE_BUCKET`, `TF_STATE_REGION`, `SSH_PUBLIC_KEY`, and `DNS_ZONE`.
 
 Required repository secrets: `HCLOUD_TOKEN`, `TF_VAR_TAILSCALE_AUTHKEY`, `PORKBUN_API_KEY`, `PORKBUN_SECRET_KEY`.
 
@@ -215,7 +212,7 @@ The stack workflow uses only GitHub secrets/variables; nothing has to stay in a 
 
 - **Stack deploy:** `SSH_*`, `TS_OAUTH_*`, `RESTIC_PASSWORD`, `R2_*`, `ACME_EMAIL`, `RESTIC_REPOSITORY`.
 - **OpenTofu provisioning workflow:** `HCLOUD_TOKEN` and the server `TF_VAR_tailscale_authkey`. The server key is only used at first boot; CI uses the Tailscale OAuth client.
-- **DNS automation:** `PORKBUN_API_KEY`, `PORKBUN_SECRET_KEY`, `DNS_ZONE`, and `SES_DKIM_TOKENS` for the Porkbun-managed `auth` and SES records.
+- **DNS automation:** `PORKBUN_API_KEY`, `PORKBUN_SECRET_KEY`, and `DNS_ZONE` for the Porkbun-managed `auth` A/AAAA records.
 - **State access:** the OpenTofu S3 backend needs AWS credentials. Prefer a GitHub OIDC role scoped to the state bucket over long-lived AWS keys.
 
 This setup uses repository-level secrets for a single environment. Restrict repository write access, require review for changes to `.github/workflows/`, and never expose these secrets to `pull_request` workflows.
