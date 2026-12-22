@@ -1,0 +1,16 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": [
+        "ses:SendEmail",
+        "ses:SendRawEmail"
+      ],
+      "Resource": [
+        "arn:aws:ses:eu-central-1:772161516556:identity/mail.yzlaboratory.dev",
+        "arn:aws:ses:eu-central-1:772161516556:configuration-set/yz-auth-transactional"
+      ]
+    }
+  ]
+}

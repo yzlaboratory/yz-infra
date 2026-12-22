@@ -378,7 +378,7 @@ Provision an app credential once:
 scripts/aws-app-access.sh provision yz-auth /yz/auth/prod deploy@<tailscale-ip>
 ```
 
-This creates the `yz-ssm-yz-auth` IAM user, scopes it to `/yz/auth/prod/*`, and installs `/etc/yz-infra/aws/yz-auth.credentials` on the server with mode `0600`.
+This creates the `yz-ssm-yz-auth` IAM user, scopes it to `/yz/auth/prod/*`, and installs `/etc/yz-infra/aws/yz-auth.credentials` on the server with mode `0600`. App-specific permissions can be added in `scripts/policies/<app>.json`; the script appends those statements to the SSM/KMS policy. `yz-auth` uses this for SES sending.
 
 The app mounts that file as a Compose secret and sets:
 

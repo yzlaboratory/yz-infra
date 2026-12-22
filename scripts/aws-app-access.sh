@@ -5,6 +5,8 @@ REGION=${AWS_REGION:-eu-central-1}
 ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
 SSM_KEY_ALIAS=${SSM_KEY_ALIAS:-alias/aws/ssm}
 APP_PATTERN='^[a-z0-9][a-z0-9-]*$'
+SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+POLICY_DIR=${POLICY_DIR:-${SCRIPT_DIR}/policies}
 
 usage() {
   cat >&2 <<'EOF'
@@ -130,6 +132,10 @@ cmd_provision() {
   fi
   policy=$(mktemp)
   policy_document "$prefix" "$key_arn" > "$policy"
+  if [[ -f "${POLICY_DIR}/${app}.json" ]]; then
+    jq --slurpfile extra "${POLICY_DIR}/${app}.json" '.Statement += $extra[0].Statement' "$policy" > "${policy}.merged"
+    mv "${policy}.merged" "$policy"
+  fi
   aws iam put-user-policy --user-name "$user" --policy-name "yz-ssm-${app}" --policy-document "file://${policy}"
   rm -f "$policy"
   file=$(create_credentials "$user")
