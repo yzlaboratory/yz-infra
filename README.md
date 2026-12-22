@@ -33,6 +33,7 @@ yz-infra/
 │   └── systemd/                daily backup timer
 ├── scripts/bootstrap-state-bucket.sh  one-time state bucket setup
 ├── scripts/sync-stack.sh       copy proxy/ or ops/ to the server manually
+├── scripts/aws-app-access.sh   per-app SSM IAM user and credential rotation
 ├── .github/workflows/deploy-infra.yml  shared proxy/ops/restic deployment
 └── .github/workflows/deploy.yml  reusable app deploy workflow
 ```
@@ -367,6 +368,37 @@ If the app repo is in the same GitHub organization and the reusable workflow is 
 
 If the app uses a database, add an executable `backup.sh` next to its compose file. The deploy workflow copies it when it exists at the repo root and removes the remote copy when it disappears from the repo. The host backup job runs every `/srv/apps/*/backup.sh` before snapshotting. These hooks execute as root, so app-repo write access is effectively host-root access; require branch protection and review. Named Docker volumes are not copied automatically, so the hook must dump or archive them. See `apps/example/backup.sh.example`.
 
+### Secrets (SSM Parameter Store)
+
+`yz-infra` owns the AWS access plane; each app owns its values under `/yz/<app>/<env>/`. Do not create IAM users, policies, or SSM parameters in app Terraform.
+
+Provision an app credential once:
+
+```sh
+scripts/aws-app-access.sh provision yz-auth /yz/auth/prod deploy@<tailscale-ip>
+```
+
+This creates the `yz-ssm-yz-auth` IAM user, scopes it to `/yz/auth/prod/*`, and installs `/etc/yz-infra/aws/yz-auth.credentials` on the server with mode `0600`.
+
+The app mounts that file as a Compose secret and sets:
+
+```dotenv
+AWS_REGION=eu-central-1
+AWS_SHARED_CREDENTIALS_FILE=/run/secrets/aws_credentials
+SSM_PREFIX=/yz/auth/prod
+```
+
+It reads parameters with `GetParametersByPath` and updates them with `PutParameter`.
+
+Rotate:
+
+```sh
+HEALTH_URL=https://auth.yzlaboratory.dev/health/ready \
+  scripts/aws-app-access.sh rotate yz-auth deploy@<tailscale-ip>
+```
+
+The script installs the new key, restarts the app, checks the health URL when set, and disables the old key. If the restart or health check fails, it re-enables the old key.
+
 ### First deploy
 
 Create the app directory and `.env` on the server before the first workflow run:
@@ -378,7 +410,7 @@ ssh deploy@<tailscale-ip> 'cd /srv/apps/example && cp .env.example .env && chmod
 ssh -t deploy@<tailscale-ip> 'cd /srv/apps/example && nano .env'
 ```
 
-Set `APP_DOMAIN` and `APP_PORT` in that file before the first deploy, along with the app's secrets. Then trigger deployment by pushing/merging to `main` so the `Docker` workflow runs, or re-run the `Docker` workflow; a `workflow_run` caller has no manual "Run workflow" button. The workflow copies the compose file and an optional `backup.sh`, logs in to GHCR if a token is provided, pulls the pinned image, and runs `docker compose up -d --remove-orphans --wait`.
+Set `APP_DOMAIN`, `APP_PORT`, and the bootstrap values in that file before the first deploy. Apps using SSM keep only bootstrap values in `.env`; their secrets live under the app's SSM prefix. Then trigger deployment by pushing/merging to `main` so the `Docker` workflow runs, or re-run the `Docker` workflow; a `workflow_run` caller has no manual "Run workflow" button. The workflow copies the compose file and an optional `backup.sh`, logs in to GHCR if a token is provided, pulls the pinned image, and runs `docker compose up -d --remove-orphans --wait`.
 
 ## Operating notes
 
@@ -403,7 +435,7 @@ These are known gaps, not oversights:
 - **Central logging and metrics.** No Loki, Grafana, Beszel, or Netdata. Dozzle plus Uptime Kuma is the starting point.
 - **WAF/DDoS beyond provider defaults.** Hetzner and optional Cloudflare only. No CrowdSec or blocklist cron.
 - **Image pruning.** No scheduled `docker image prune`; add a timer when disk usage becomes a problem.
-- **Secrets management.** No sops/age or vault. `.env` files live on the server only.
+- **Secrets management.** App secrets live in SSM Parameter Store; `.env` files keep only bootstrap values. `yz-infra` owns the IAM access plane; apps own their values.
 - **High availability.** One VPS is a single point of failure by design.
 - **Email.** Use SES/Resend/Postmark. Do not run a mail server here.
 - **Tailscale ACL automation.** ACLs are managed in the Tailscale admin console.
