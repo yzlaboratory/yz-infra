@@ -87,7 +87,7 @@ install_credentials() {
   local file=$3
   local remote="/tmp/yz-aws-${app}.credentials"
   scp -q "$file" "${host}:${remote}"
-  ssh "$host" "sudo install -d -m 0700 /etc/yz-infra/aws && sudo install -m 0600 '${remote}' '/etc/yz-infra/aws/${app}.credentials' && rm -f '${remote}'"
+  ssh "$host" "sudo install -d -m 0750 -o root -g deploy /etc/yz-infra/aws && sudo install -m 0640 -o root -g deploy '${remote}' '/etc/yz-infra/aws/${app}.credentials' && rm -f '${remote}'"
 }
 
 create_credentials() {

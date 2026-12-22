@@ -346,7 +346,7 @@ EOF
 systemctl restart systemd-journald || log "warning: could not restart systemd-journald"
 
 install -d -m 0755 -o "$DEPLOY_USER" -g "$DEPLOY_GROUP" /srv/apps /srv/proxy /srv/ops
-install -d -m 0700 -o root -g root /etc/yz-infra
+install -d -m 0750 -o root -g "$DEPLOY_GROUP" /etc/yz-infra
 
 log "hardening complete"
 if [[ $TAILSCALE_OK -eq 1 ]]; then
