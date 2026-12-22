@@ -94,8 +94,9 @@ create_credentials() {
   local user=$1
   local response id secret
   response=$(aws iam create-access-key --user-name "$user")
-  id=$(jq -r '.AccessKey.AccessKeyId' <<<"$response")
-  secret=$(jq -r '.AccessKey.SecretAccessKey' <<<"$response")
+  id=$(jq -r '.AccessKey.AccessKeyId // empty' <<<"$response")
+  secret=$(jq -r '.AccessKey.SecretAccessKey // empty' <<<"$response")
+  [[ -n $id && -n $secret ]] || { echo "could not create access key for ${user}" >&2; exit 1; }
   credentials_file "$id" "$secret"
 }
 
@@ -103,8 +104,19 @@ restart_app() {
   local app=$1
   local host=$2
   local service=${SERVICE:-$app}
+  local image=${IMAGE_REF:-}
   validate_app "$service"
-  ssh "$host" "cd '/srv/apps/${app}' && docker compose -p '${app}' up -d --force-recreate '${service}'"
+  if [[ -z $image ]]; then
+    image=$(ssh "$host" "cd '/srv/apps/${app}' && docker compose -p '${app}' ps -q '${service}' | head -n1 | xargs -r docker inspect -f '{{.Config.Image}}'")
+  fi
+  if [[ -z $image ]]; then
+    echo "could not determine image for ${app}/${service}" >&2
+    return 1
+  fi
+  if ! ssh "$host" "cd '/srv/apps/${app}' && IMAGE_REF='${image}' docker compose -p '${app}' up -d --force-recreate --no-deps '${service}'"; then
+    echo "failed to restart ${app}/${service}" >&2
+    return 1
+  fi
   if [[ -n ${HEALTH_URL:-} ]]; then
     require curl
     for _ in $(seq 1 24); do
@@ -154,8 +166,17 @@ cmd_rotate() {
   validate_app "$app"
   local user="yz-ssm-${app}"
   local -a old_ids=()
+  local -a stale_ids=()
   local file old
+  read -ra stale_ids <<<"$(aws iam list-access-keys --user-name "$user" --query 'AccessKeyMetadata[?Status==`Inactive`].AccessKeyId' --output text)"
+  for old in "${stale_ids[@]}"; do
+    aws iam delete-access-key --user-name "$user" --access-key-id "$old"
+  done
   read -ra old_ids <<<"$(aws iam list-access-keys --user-name "$user" --query 'AccessKeyMetadata[?Status==`Active`].AccessKeyId' --output text)"
+  if [[ ${#old_ids[@]} -ge 2 ]]; then
+    echo "user ${user} already has two active access keys" >&2
+    exit 1
+  fi
   file=$(create_credentials "$user")
   install_credentials "$app" "$host" "$file"
   rm -f "$file"
