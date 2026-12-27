@@ -17,7 +17,7 @@ services:
         max-file: "3"
 
   dozzle:
-    image: amir20/dozzle:v11.6.3@sha256:c72706ef053551396484a067536a9784a1815e80f061c7e57aecdb366932a712
+    image: amir20/dozzle:v11.6.6@sha256:c3760318c983f5766db1999e100b26bbc7772e9625afeb9ea2ee1b85b45b89a9
     restart: unless-stopped
     ports:
       - "127.0.0.1:9999:8080"
