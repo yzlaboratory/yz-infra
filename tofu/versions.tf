@@ -8,7 +8,7 @@ terraform {
     }
     porkbun = {
       source  = "jianyuan/porkbun"
-      version = "0.4.0"
+      version = "0.5.0"
     }
   }
 }
