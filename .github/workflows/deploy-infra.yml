@@ -182,7 +182,7 @@ jobs:
         run: |
           set -euo pipefail
           ssh target 'cd /srv/proxy && docker compose -p proxy up -d --remove-orphans --wait'
-          ssh target 'cd /srv/ops && docker compose -p ops up -d --remove-orphans'
+          ssh target 'cd /srv/ops && docker compose -p ops up -d --remove-orphans --force-recreate'
 
       - name: Install backup units
         if: steps.health.outputs.skip != 'true'

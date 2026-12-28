@@ -34,8 +34,40 @@ discovery.relabel "containers" {
 loki.source.docker "containers" {
   host       = "unix:///var/run/docker.sock"
   targets    = discovery.relabel.containers.output
-  forward_to = [loki.write.remote.receiver]
+  forward_to = [loki.process.containers.receiver]
   labels     = { host = constants.hostname }
+}
+
+// Normalize log levels so Loki's detected_level is not "unknown":
+// - yz-auth uses pino numeric levels (10=trace .. 60=fatal) in JSON logs
+// - Traefik access logs are CLF and carry no level field
+loki.process "containers" {
+  forward_to = [loki.write.remote.receiver]
+
+  stage.match {
+    selector = "{container=~\"yz-auth.*\"}"
+
+    stage.json {
+      expressions = { pino_level = "level" }
+    }
+
+    stage.template {
+      source   = "level"
+      template = `{{- $lvl := printf "%v" .pino_level -}}{{- if eq $lvl "10" -}}trace{{- else if eq $lvl "20" -}}debug{{- else if eq $lvl "30" -}}info{{- else if eq $lvl "40" -}}warn{{- else if eq $lvl "50" -}}error{{- else if eq $lvl "60" -}}fatal{{- else -}}info{{- end -}}`
+    }
+
+    stage.labels {
+      values = { level = "" }
+    }
+  }
+
+  stage.match {
+    selector = "{container=\"proxy-traefik-1\"}"
+
+    stage.static_labels {
+      values = { level = "info" }
+    }
+  }
 }
 
 loki.write "remote" {
