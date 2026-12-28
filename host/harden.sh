@@ -1,7 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-LOG_FILE=/var/log/yz-harden.log
+if [[ -z ${STACK_NAME:-} ]]; then
+  if [[ -d /etc/yz-observability && ! -d /etc/yz-infra ]]; then
+    STACK_NAME=yz-observability
+  else
+    STACK_NAME=yz-infra
+  fi
+fi
+CONFIG_DIR=${CONFIG_DIR:-/etc/${STACK_NAME}}
+LOG_FILE=${LOG_FILE:-/var/log/${STACK_NAME}-harden.log}
 install -d -m 0755 "$(dirname "$LOG_FILE")"
 exec > >(tee -a "$LOG_FILE") 2>&1
 
@@ -14,9 +22,24 @@ die() { printf '[yz-harden] ERROR: %s\n' "$*" >&2; exit 1; }
 . /etc/os-release
 [[ ${ID:-} == ubuntu ]] || log "warning: tested on Ubuntu 24.04; found ${PRETTY_NAME:-unknown}"
 
-if [[ -r /etc/yz-infra/bootstrap.env ]]; then
+if [[ -r "${CONFIG_DIR}/bootstrap.env" ]]; then
   # shellcheck disable=SC1091
-  . /etc/yz-infra/bootstrap.env
+  . "${CONFIG_DIR}/bootstrap.env"
+fi
+
+# Role defaults. bootstrap.env may override any of these.
+if [[ $STACK_NAME == "yz-observability" ]]; then
+  UFW_PUBLIC_PORTS=${UFW_PUBLIC_PORTS-}
+  TAILNET_EXTRA_PORTS=${TAILNET_EXTRA_PORTS-"443 3000 3100 3200 9009 4318"}
+  DEPLOY_DIRS=${DEPLOY_DIRS:-"/srv/observability /srv/observability-ops"}
+  ROOT_DIRS=${ROOT_DIRS-"/var/lib/observability"}
+  UID_DIRS=${UID_DIRS-"472:472:/var/lib/observability/grafana 10001:10001:/var/lib/observability/loki 10001:10001:/var/lib/observability/tempo 10001:10001:/var/lib/observability/mimir"}
+else
+  UFW_PUBLIC_PORTS=${UFW_PUBLIC_PORTS-"80 443"}
+  TAILNET_EXTRA_PORTS=${TAILNET_EXTRA_PORTS-}
+  DEPLOY_DIRS=${DEPLOY_DIRS:-"/srv/apps /srv/proxy /srv/ops"}
+  ROOT_DIRS=${ROOT_DIRS-}
+  UID_DIRS=${UID_DIRS-}
 fi
 
 DEPLOY_USER=${DEPLOY_USER:-deploy}
@@ -210,10 +233,10 @@ if [[ $ENABLE_TAILSCALE == "1" ]]; then
 
   if [[ $TAILSCALE_OK -eq 1 ]]; then
     log "Tailscale is up: $(tailscale ip -4 | head -n1)"
-    if [[ -f /etc/yz-infra/bootstrap.env ]]; then
-      sed -i 's|^TAILSCALE_AUTH_KEY=.*|TAILSCALE_AUTH_KEY=""|' /etc/yz-infra/bootstrap.env
-      chmod 0600 /etc/yz-infra/bootstrap.env
-      chown root:root /etc/yz-infra/bootstrap.env
+    if [[ -f "${CONFIG_DIR}/bootstrap.env" ]]; then
+      sed -i 's|^TAILSCALE_AUTH_KEY=.*|TAILSCALE_AUTH_KEY=""|' "${CONFIG_DIR}/bootstrap.env"
+      chmod 0600 "${CONFIG_DIR}/bootstrap.env"
+      chown root:root "${CONFIG_DIR}/bootstrap.env"
     fi
   else
     log "WARNING: Tailscale did not come up. Allowing public SSH as a fallback; the Hetzner firewall still limits sources."
@@ -228,12 +251,16 @@ if [[ -f /etc/default/ufw ]]; then
 fi
 ufw default deny incoming
 ufw default allow outgoing
-ufw allow 80/tcp
-ufw allow 443/tcp
+for port in ${UFW_PUBLIC_PORTS}; do
+  ufw allow "${port}/tcp"
+done
 
 if [[ $TAILSCALE_OK -eq 1 ]]; then
   ufw --force delete allow "$SSH_PORT"/tcp >/dev/null 2>&1 || true
   ufw allow in on tailscale0 to any port "$SSH_PORT" proto tcp
+  for port in ${TAILNET_EXTRA_PORTS}; do
+    ufw allow in on tailscale0 to any port "$port" proto tcp
+  done
   if [[ $ALLOW_TAILSCALE_UDP == "1" ]]; then
     ufw allow 41641/udp
   fi
@@ -345,8 +372,18 @@ RuntimeMaxUse=100M
 EOF
 systemctl restart systemd-journald || log "warning: could not restart systemd-journald"
 
-install -d -m 0755 -o "$DEPLOY_USER" -g "$DEPLOY_GROUP" /srv/apps /srv/proxy /srv/ops
-install -d -m 0750 -o root -g "$DEPLOY_GROUP" /etc/yz-infra
+for dir in ${DEPLOY_DIRS}; do
+  install -d -m 0755 -o "$DEPLOY_USER" -g "$DEPLOY_GROUP" "$dir"
+done
+for dir in ${ROOT_DIRS}; do
+  install -d -m 0755 "$dir"
+done
+# UID_DIRS entries are "uid:gid:/path" with upstream container UIDs.
+for spec in ${UID_DIRS}; do
+  IFS=: read -r uid gid path <<<"$spec"
+  install -d -m 0755 -o "$uid" -g "$gid" "$path"
+done
+install -d -m 0750 -o root -g "$DEPLOY_GROUP" "$CONFIG_DIR"
 
 log "hardening complete"
 if [[ $TAILSCALE_OK -eq 1 ]]; then

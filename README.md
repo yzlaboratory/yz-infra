@@ -16,7 +16,8 @@ yz-infra/
 │   ├── backend.tf
 │   ├── backend.tfvars.example
 │   └── ...
-├── host/harden.sh              idempotent host hardening (run by cloud-init)
+├── host/harden.sh              vendored from yz-host (pinned in host/harden.version)
+├── host/harden.version         yz-host tag (vX.Y.Z)
 ├── host/infra-health.sh        server-side shared-stack health probe
 ├── proxy/                      Traefik + Docker socket proxy
 │   ├── compose.yaml
@@ -422,6 +423,7 @@ Set `APP_DOMAIN`, `APP_PORT`, and the bootstrap values in that file before the f
 
 - **No public SSH after bootstrap.** Port 22 is reachable only over Tailscale. The Hetzner firewall also blocks 22 unless you explicitly add bootstrap CIDRs.
 - **Deploys are brief restarts.** Compose replaces containers; there is no blue/green. A few seconds of downtime per deploy is expected for personal tools.
+- **Shared host hardening.** `host/harden.sh` is vendored from [`yzlaboratory/yz-host`](https://github.com/yzlaboratory/yz-host) and pinned in `host/harden.version`; never edit it by hand. CI and the provision workflow run `scripts/vendor-harden.sh --check`. Update with `scripts/vendor-harden.sh --update vX.Y.Z` and commit both files.
 - **Disk pressure.** Docker log rotation is set in `/etc/docker/daemon.json`; app compose files should set their own limits too. Watch disk and alerting in Grafana on `yz-observability`.
 - **Automatic reboots.** `unattended-upgrades` reboots at 04:30 when required. Containers restart because of `restart: unless-stopped`.
 - **Traefik state.** Certificates live in the `proxy-letsencrypt` volume and are included in the proxy backup hook. Repeated deletion can hit Let's Encrypt rate limits.

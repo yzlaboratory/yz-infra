@@ -23,6 +23,12 @@ write_files:
       SSH_PORT="${ssh_port}"
       SWAP_SIZE_MB="${swap_size_mb}"
       TIMEZONE="${timezone}"
+      STACK_NAME="yz-infra"
+      DEPLOY_DIRS="/srv/apps /srv/proxy /srv/ops"
+      UFW_PUBLIC_PORTS="80 443"
+      TAILNET_EXTRA_PORTS=""
+      ROOT_DIRS=""
+      UID_DIRS=""
 
   - path: /usr/local/sbin/yz-harden.sh
     owner: root:root
@@ -32,6 +38,6 @@ write_files:
 
 runcmd:
   - [systemctl, enable, --now, qemu-guest-agent]
-  - [bash, /usr/local/sbin/yz-harden.sh]
+  - [bash, -c, "STACK_NAME=yz-infra bash /usr/local/sbin/yz-harden.sh"]
 
 final_message: "yz-infra cloud-init finished after $UPTIME seconds"

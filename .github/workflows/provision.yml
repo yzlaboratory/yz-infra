@@ -5,6 +5,9 @@ on:
     branches: [main]
     paths:
       - tofu/**
+      - host/harden.sh
+      - host/harden.version
+      - scripts/vendor-harden.sh
       - .github/workflows/provision.yml
   workflow_dispatch:
     inputs:
@@ -38,6 +41,9 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - name: Verify vendored host hardening
+        run: scripts/vendor-harden.sh --check
 
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739
