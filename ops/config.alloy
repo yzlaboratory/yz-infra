@@ -1,0 +1,151 @@
+// Grafana Alloy agent on the yz-infra app host.
+//
+// Ships Docker container logs, host/container metrics, Traefik metrics,
+// blackbox probes, and OTLP from app containers to yz-observability over
+// the tailnet. Single tenant: no auth headers; apps are separated by labels.
+
+logging {
+  level  = "info"
+  format = "logfmt"
+}
+
+// ---------- Logs: every Docker container on this host ------------------------
+
+discovery.docker "containers" {
+  host             = "unix:///var/run/docker.sock"
+  refresh_interval = "30s"
+}
+
+discovery.relabel "containers" {
+  targets = discovery.docker.containers.targets
+
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/(.*)"
+    target_label  = "container"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_log_stream"]
+    target_label  = "stream"
+  }
+}
+
+loki.source.docker "containers" {
+  host       = "unix:///var/run/docker.sock"
+  targets    = discovery.relabel.containers.output
+  forward_to = [loki.write.remote.receiver]
+  labels     = { host = constants.hostname }
+}
+
+loki.write "remote" {
+  endpoint {
+    url = sys.env("OBS_LOKI_URL")
+  }
+}
+
+// ---------- Metrics: host, containers, Traefik -------------------------------
+
+prometheus.exporter.unix "host" {
+  rootfs_path = "/host/rootfs"
+  procfs_path = "/host/proc"
+  sysfs_path  = "/host/sys"
+}
+
+prometheus.exporter.cadvisor "containers" {
+  docker_host            = "unix:///var/run/docker.sock"
+  store_container_labels = true
+}
+
+prometheus.scrape "host_metrics" {
+  targets = array.concat(
+    prometheus.exporter.unix.host.targets,
+    prometheus.exporter.cadvisor.containers.targets,
+  )
+  forward_to      = [prometheus.remote_write.remote.receiver]
+  scrape_interval = "30s"
+}
+
+prometheus.scrape "traefik" {
+  targets = [{
+    "__address__" = "traefik:8080",
+    "service"     = "traefik",
+  }]
+  metrics_path    = "/metrics"
+  forward_to      = [prometheus.remote_write.remote.receiver]
+  scrape_interval = "30s"
+}
+
+prometheus.remote_write "remote" {
+  endpoint {
+    url = sys.env("OBS_MIMIR_URL")
+  }
+  external_labels = { host = constants.hostname }
+}
+
+// ---------- Synthetic probes (replace Uptime Kuma monitors) -----------------
+
+prometheus.exporter.blackbox "probes" {
+  config = "{ modules: { http_2xx: { prober: http, timeout: 5s, http: { preferred_ip_protocol: ip4, valid_status_codes: [200] } } } }"
+
+  target {
+    name    = "yz-auth"
+    address = "https://auth.yzlaboratory.dev/health/ready"
+    module  = "http_2xx"
+    labels  = { service = "yz-auth" }
+  }
+}
+
+discovery.relabel "probes" {
+  targets = prometheus.exporter.blackbox.probes.targets
+
+  rule {
+    source_labels = ["__param_target"]
+    target_label  = "instance"
+  }
+}
+
+prometheus.scrape "probes" {
+  targets         = discovery.relabel.probes.output
+  forward_to      = [prometheus.remote_write.remote.receiver]
+  scrape_interval = "30s"
+}
+
+// ---------- OTLP from app containers on the proxy network --------------------
+
+otelcol.receiver.otlp "apps" {
+  http {
+    endpoint = "0.0.0.0:4318"
+  }
+  grpc {
+    endpoint = "0.0.0.0:4317"
+  }
+
+  output {
+    traces  = [otelcol.processor.batch.apps.input]
+    metrics = [otelcol.processor.batch.apps.input]
+    logs    = [otelcol.processor.batch.apps.input]
+  }
+}
+
+otelcol.processor.batch "apps" {
+  output {
+    traces  = [otelcol.exporter.otlphttp.traces.input]
+    metrics = [otelcol.exporter.prometheus.metrics.input]
+    logs    = [otelcol.exporter.loki.logs.input]
+  }
+}
+
+otelcol.exporter.otlphttp "traces" {
+  client {
+    endpoint = sys.env("OBS_TEMPO_URL")
+  }
+}
+
+otelcol.exporter.prometheus "metrics" {
+  forward_to = [prometheus.remote_write.remote.receiver]
+}
+
+otelcol.exporter.loki "logs" {
+  forward_to = [loki.write.remote.receiver]
+}

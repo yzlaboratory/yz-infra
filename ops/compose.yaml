@@ -1,42 +1,44 @@
 name: ops
 
 services:
-  uptime-kuma:
-    image: louislam/uptime-kuma:2.5.13@sha256:d4cc60d8f4f2b103425ae4206ddbb2f2cc8f01b3280c7b9f9b4f1a5dc9eb279e
+  alloy:
+    image: grafana/alloy:v1.23.0@sha256:b209f37fad4426ba7ce4bc9911a5b4db3d369502543558845c7d3699fd48fb74
     restart: unless-stopped
-    ports:
-      - "127.0.0.1:3001:3001"
+    command:
+      - run
+      - --server.http.listen-addr=0.0.0.0:12345
+      - --storage.path=/var/lib/alloy
+      - /etc/alloy/config.alloy
+    environment:
+      OBS_LOKI_URL: ${OBS_LOKI_URL:?set OBS_LOKI_URL in /srv/ops/.env}
+      OBS_MIMIR_URL: ${OBS_MIMIR_URL:?set OBS_MIMIR_URL in /srv/ops/.env}
+      OBS_TEMPO_URL: ${OBS_TEMPO_URL:?set OBS_TEMPO_URL in /srv/ops/.env}
+    expose:
+      - "4317"
+      - "4318"
     volumes:
-      - uptime-kuma-data:/app/data
-    security_opt:
-      - no-new-privileges:true
+      - ./config.alloy:/etc/alloy/config.alloy:ro
+      - alloy-data:/var/lib/alloy
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /sys:/host/sys:ro
+      - /proc:/host/proc:ro
+      - /:/host/rootfs:ro,rslave
+    networks:
+      - proxy
+    privileged: true
+    pid: host
+    mem_limit: 384m
     logging:
       driver: json-file
       options:
         max-size: "10m"
         max-file: "3"
 
-  dozzle:
-    image: amir20/dozzle:v11.6.3@sha256:c72706ef053551396484a067536a9784a1815e80f061c7e57aecdb366932a712
-    restart: unless-stopped
-    ports:
-      - "127.0.0.1:9999:8080"
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:ro
-    environment:
-      DOZZLE_LEVEL: info
-      DOZZLE_TAILSIZE: "300"
-    security_opt:
-      - no-new-privileges:true
-    read_only: true
-    tmpfs:
-      - /tmp
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
+networks:
+  proxy:
+    name: proxy
+    external: true
 
 volumes:
-  uptime-kuma-data:
-    name: ops-uptime-kuma-data
+  alloy-data:
+    name: ops-alloy-data

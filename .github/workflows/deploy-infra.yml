@@ -28,6 +28,7 @@ jobs:
       TRAEFIK_LOG_LEVEL: ${{ vars.TRAEFIK_LOG_LEVEL || 'INFO' }}
       RESTIC_REPOSITORY: ${{ vars.RESTIC_REPOSITORY }}
       RESTIC_CHECK: ${{ vars.RESTIC_CHECK || '0' }}
+      OBS_HOST: ${{ vars.OBS_HOST }}
 
     steps:
       - name: Check out repository
@@ -57,6 +58,7 @@ jobs:
           : "${RESTIC_PASSWORD:?set repository secret RESTIC_PASSWORD}"
           : "${R2_ACCESS_KEY_ID:?set repository secret R2_ACCESS_KEY_ID}"
           : "${R2_SECRET_ACCESS_KEY:?set repository secret R2_SECRET_ACCESS_KEY}"
+          : "${OBS_HOST:?set repository variable OBS_HOST (yz-observability tailnet hostname or IP)}"
 
       - name: Join tailnet
         uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c
@@ -154,6 +156,15 @@ jobs:
           rm -f "$RUNNER_TEMP/proxy.env"
 
           {
+            printf 'OBS_LOKI_URL=http://%s:3100/loki/api/v1/push\n' "$OBS_HOST"
+            printf 'OBS_MIMIR_URL=http://%s:9009/api/v1/push\n' "$OBS_HOST"
+            printf 'OBS_TEMPO_URL=http://%s:4318\n' "$OBS_HOST"
+          } > "$RUNNER_TEMP/ops.env"
+          scp -q "$RUNNER_TEMP/ops.env" target:/tmp/ops.env
+          ssh target 'install -m 0600 /tmp/ops.env /srv/ops/.env && rm -f /tmp/ops.env'
+          rm -f "$RUNNER_TEMP/ops.env"
+
+          {
             printf 'RESTIC_REPOSITORY=%q\n' "$RESTIC_REPOSITORY"
             printf 'RESTIC_PASSWORD=%q\n' "$RESTIC_PASSWORD"
             printf 'AWS_ACCESS_KEY_ID=%q\n' "$R2_ACCESS_KEY_ID"
@@ -196,7 +207,7 @@ jobs:
           set -euo pipefail
           ssh target 'cd /srv/proxy && docker compose -p proxy ps'
           ssh target 'cd /srv/ops && docker compose -p ops ps'
-          ssh target 'curl -fsS -o /dev/null http://127.0.0.1:3001/ && curl -fsS -o /dev/null http://127.0.0.1:9999/'
+          ssh target 'cd /srv/ops && docker compose -p ops ps --status running --services | grep -qx alloy'
           echo "shared stack is running"
 
       - name: Verify infra health

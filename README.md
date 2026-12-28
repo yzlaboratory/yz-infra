@@ -5,6 +5,7 @@ Shared infrastructure for small, self-hosted SaaS products on one Hetzner VPS.
 - **OpenTofu** creates the server and firewall. State lives in a versioned, locked S3 bucket; `cloud-init` injects the deploy key and runs an idempotent hardening script.
 - **Tailscale-only SSH**: no public port 22 after bootstrap. The only public application ingress is TCP 80/443 through Traefik.
 - **Traefik v3** is the only public-facing container. It discovers apps through Docker labels on the shared external `proxy` network.
+- **Grafana Alloy** in `ops/` ships Docker logs, host/container metrics, Traefik metrics, synthetic probes, and app OTLP to the separate [yz-observability](https://github.com/yzlaboratory/yz-observability) host over Tailscale.
 - **Per-app repos** own their Dockerfile, compose file, `.env.example`, and deploy caller. Production `.env` files stay on the server.
 
 ## Layout
@@ -27,8 +28,8 @@ yz-infra/
 │   ├── .env.example
 │   └── backup.sh.example
 ├── ops/                        one instance for the whole box
-│   ├── compose.yaml            Uptime Kuma + Dozzle
-│   ├── backup.sh
+│   ├── compose.yaml            Grafana Alloy agent (logs, metrics, probes, OTLP)
+│   ├── config.alloy            Alloy pipeline shipped to yz-observability
 │   ├── restic/                 backup script and env example
 │   └── systemd/                daily backup timer
 ├── scripts/bootstrap-state-bucket.sh  one-time state bucket setup
@@ -172,19 +173,20 @@ The `Deploy infra stack` workflow owns the proxy, ops, and backup stack:
 
 - joins the tailnet as `tag:ci`
 - waits for cloud-init, then syncs `proxy/` and `ops/`
-- writes `/srv/proxy/.env` and `/etc/yz-infra/restic.env` (mode `0600`) from GitHub secrets/variables
-- starts Traefik, the socket proxy, Uptime Kuma, and Dozzle
+- writes `/srv/proxy/.env`, `/srv/ops/.env`, and `/etc/yz-infra/restic.env` (mode `0600`) from GitHub secrets/variables
+- starts Traefik, the socket proxy, and Grafana Alloy
 - installs `yz-backup.sh` and the systemd backup timer
 - initializes restic if needed and runs a first backup
 - writes `/etc/yz-infra/infra-deployed.sha`
 - installs and runs `/usr/local/sbin/yz-infra-health <sha>`
 
-The health probe is server-side and invoked over Tailscale SSH. It is intentionally not a public HTTP endpoint. It returns success only when the deployed SHA matches, Traefik/socket-proxy/Uptime Kuma/Dozzle are running, both localhost endpoints respond, and the backup timer is enabled and the backup service has run without failing. If the current revision is already marked healthy, the workflow skips the deploy steps.
+The health probe is server-side and invoked over Tailscale SSH. It is intentionally not a public HTTP endpoint. It returns success only when the deployed SHA matches, Traefik/socket-proxy/Alloy are running, Traefik is healthy, and the backup timer is enabled and the backup service has run without failing. If the current revision is already marked healthy, the workflow skips the deploy steps.
 
 Required repository variables:
 
 - `ACME_EMAIL`
 - `RESTIC_REPOSITORY` (for example `s3:https://<account>.r2.cloudflarestorage.com/<bucket>/yz-infra`)
+- `OBS_HOST` — Tailscale MagicDNS name or IP of `yz-observability`
 - optional: `ACME_CA_SERVER`, `TRAEFIK_LOG_LEVEL`, `RESTIC_CHECK`
 - `INFRA_DEPLOY_ENABLED` — set to `true` after the first successful manual run
 
@@ -251,24 +253,27 @@ docker volume rm proxy-letsencrypt
 docker compose up -d
 ```
 
-### Manual fallback: ops stack
+### Manual fallback: ops stack (Alloy agent)
+
+The `ops` stack is a single Grafana Alloy container that ships telemetry to
+`yz-observability` over the tailnet. It logs every Docker container on the
+host, scrapes host/cAdvisor metrics and Traefik's internal Prometheus endpoint
+(`traefik:8080/metrics`), runs blackbox probes (for example
+`https://auth.yzlaboratory.dev/health/ready`), and accepts OTLP from app
+containers on the `proxy` network at `http://alloy:4318`.
 
 ```sh
 rsync -az --exclude '.env' --exclude 'backups/' ops/ deploy@<tailscale-ip>:/srv/ops/
 ssh deploy@<tailscale-ip> 'cd /srv/ops && docker compose up -d'
 ```
 
-For later updates, use `scripts/sync-stack.sh <tailscale-ip> ops`.
+For later updates, use `scripts/sync-stack.sh <tailscale-ip> ops`. `/srv/ops/.env`
+is written by the deploy workflow and must contain `OBS_LOKI_URL`,
+`OBS_MIMIR_URL`, and `OBS_TEMPO_URL` pointing at the observability host.
 
-Both services bind to `127.0.0.1`, so reach them through an SSH tunnel over Tailscale:
-
-```sh
-ssh -L 3001:127.0.0.1:3001 -L 9999:127.0.0.1:9999 deploy@<tailscale-ip>
-# Uptime Kuma: http://localhost:3001
-# Dozzle:      http://localhost:9999
-```
-
-Configure Uptime Kuma monitors from its UI. They are not in git unless you export them.
+Old Uptime Kuma monitors were UI-only and are gone. Synthetic checks now live
+as blackbox probe targets in `ops/config.alloy`; Grafana alerting runs on the
+observability host. Dozzle was replaced by Loki + Grafana Explore.
 
 ### Manual fallback: restic backups
 
@@ -295,7 +300,7 @@ ssh deploy@<tailscale-ip> 'sudo systemctl daemon-reload && sudo systemctl enable
 ssh deploy@<tailscale-ip> 'sudo bash -c "set -a; . /etc/yz-infra/restic.env; set +a; restic snapshots"'
 ```
 
-The timer runs daily at 03:15 with up to 5 minutes of jitter. It calls `/srv/apps/*/backup.sh`, `/srv/proxy/backup.sh`, and `/srv/ops/backup.sh` first, then snapshots the data directories, applies the retention policy, and pings Healthchecks.io when configured. A failed run pings the `/fail` endpoint. The proxy hook stops Traefik briefly and archives its certificate volume; the ops hook stops Uptime Kuma briefly and archives its data volume. A failing app hook is logged and the host snapshot still runs, but the whole backup run is marked failed.
+The timer runs daily at 03:15 with up to 5 minutes of jitter. It calls `/srv/apps/*/backup.sh` and `/srv/proxy/backup.sh` first, then snapshots the data directories, applies the retention policy, and pings Healthchecks.io when configured. A failed run pings the `/fail` endpoint. The proxy hook stops Traefik briefly and archives its certificate volume. A failing app hook is logged and the host snapshot still runs, but the whole backup run is marked failed.
 
 Test a restore at least once, into a temporary directory:
 
@@ -303,7 +308,7 @@ Test a restore at least once, into a temporary directory:
 ssh deploy@<tailscale-ip> 'sudo bash -c "set -a; . /etc/yz-infra/restic.env; set +a; install -d -m 0700 /tmp/restore && restic restore latest --target /tmp/restore"'
 ```
 
-Remove `/tmp/restore` after checking the files. For a real restore, stop the affected stacks first, restore into a staging directory, copy the app/proxy/ops files back with the correct ownership, extract `backups/acme.tar.gz` and `backups/uptime-kuma.tar.gz` into fresh volumes, then start the stacks again. Restoring app database dumps is app-specific; follow the app's own runbook.
+Remove `/tmp/restore` after checking the files. For a real restore, stop the affected stacks first, restore into a staging directory, copy the app/proxy/ops files back with the correct ownership, extract `backups/acme.tar.gz` into a fresh volume, then start the stacks again. Restoring app database dumps is app-specific; follow the app's own runbook.
 
 The repo is encrypted, but it contains `.env` files. Protect the restic password like a production secret.
 
@@ -319,9 +324,10 @@ Each app is a separate repo. Copy `apps/example/` as a starting point.
    - define a healthcheck when the app has a health endpoint;
    - set a JSON log driver with `max-size` and `max-file`.
 2. **Image contract.** The app's Docker workflow must push `sha-<7>` tags to GHCR. The deploy workflow defaults to that tag. Use immutable tags; `latest` works mechanically but is not recommended.
-3. **Server env.** Create `/srv/apps/<app>/.env` once on the server from the app's `.env.example`, with mode `0600`. The deploy workflow copies the compose file and an optional `backup.sh` at the repo root; secrets stay on the server.
-4. **DNS.** Add an A/AAAA record for the app hostname. Prefer a `porkbun_dns_record` resource in `tofu/dns.tf`; otherwise add it manually.
-5. **Deploy.** Call the reusable workflow from the app repo:
+3. **Observability.** Apps log structured JSON to stdout (collected by Alloy). To emit traces/metrics send OTLP to `http://alloy:4318` on the `proxy` network (set `OTEL_EXPORTER_OTLP_ENDPOINT=http://alloy:4318`). Add `/health/live` and `/health/ready`; synthetic probes and alerts live in `yz-observability`.
+4. **Server env.** Create `/srv/apps/<app>/.env` once on the server from the app's `.env.example`, with mode `0600`. The deploy workflow copies the compose file and an optional `backup.sh` at the repo root; secrets stay on the server.
+5. **DNS.** Add an A/AAAA record for the app hostname. Prefer a `porkbun_dns_record` resource in `tofu/dns.tf`; otherwise add it manually.
+6. **Deploy.** Call the reusable workflow from the app repo:
 
 ```yaml
 name: Deploy
@@ -416,7 +422,7 @@ Set `APP_DOMAIN`, `APP_PORT`, and the bootstrap values in that file before the f
 
 - **No public SSH after bootstrap.** Port 22 is reachable only over Tailscale. The Hetzner firewall also blocks 22 unless you explicitly add bootstrap CIDRs.
 - **Deploys are brief restarts.** Compose replaces containers; there is no blue/green. A few seconds of downtime per deploy is expected for personal tools.
-- **Disk pressure.** Docker log rotation is set in `/etc/docker/daemon.json`; app compose files should set their own limits too. Watch disk with Uptime Kuma, or add Beszel/Netdata later.
+- **Disk pressure.** Docker log rotation is set in `/etc/docker/daemon.json`; app compose files should set their own limits too. Watch disk and alerting in Grafana on `yz-observability`.
 - **Automatic reboots.** `unattended-upgrades` reboots at 04:30 when required. Containers restart because of `restart: unless-stopped`.
 - **Traefik state.** Certificates live in the `proxy-letsencrypt` volume and are included in the proxy backup hook. Repeated deletion can hit Let's Encrypt rate limits.
 - **Pinned images.** The shared stack pins image digests; Dependabot opens update PRs for the proxy, ops, GitHub Actions, and OpenTofu providers.
@@ -432,7 +438,7 @@ These are known gaps, not oversights:
 
 - **State bucket and IAM bootstrap are operator-managed.** `scripts/bootstrap-state-bucket.sh` creates and configures the bucket; the least-privilege IAM identity is created separately. Client-side OpenTofu state encryption is deferred; S3 SSE-S3 plus IAM is the current boundary.
 - **Additional DNS records beyond auth/SES.** `dns.tf` manages the auth hostname and SES DKIM; new product hostnames are added there or manually.
-- **Central logging and metrics.** No Loki, Grafana, Beszel, or Netdata. Dozzle plus Uptime Kuma is the starting point.
+- **Central logging and metrics.** Observability lives in the separate `yz-observability` repo on its own VPS. This host only runs the Alloy agent; there is no local Dozzle/Uptime Kuma.
 - **WAF/DDoS beyond provider defaults.** Hetzner and optional Cloudflare only. No CrowdSec or blocklist cron.
 - **Image pruning.** No scheduled `docker image prune`; add a timer when disk usage becomes a problem.
 - **Secrets management.** App secrets live in SSM Parameter Store; `.env` files keep only bootstrap values. `yz-infra` owns the IAM access plane; apps own their values.
@@ -458,7 +464,7 @@ Before trusting this in production:
 - [ ] `ssh deploy@<tailscale-ip>` works and `sudo -n true` succeeds.
 - [ ] After removing the bootstrap CIDR, `nc -vz <public-ip> 22` fails and `ufw status verbose` shows no public 22 rule.
 - [ ] Traefik serves a test hostname with a valid certificate.
-- [ ] Uptime Kuma and Dozzle are reachable only through the tunnel.
+- [ ] `OBS_HOST` is set and the Alloy agent is running and shipping data to `yz-observability`.
 - [ ] App `.env` files are mode `0600`.
 - [ ] A restic backup ran and a restore was tested.
 - [ ] The `Deploy infra stack` workflow succeeded and `/etc/yz-infra/infra-deployed.sha` matches the current commit.
