@@ -1,0 +1,97 @@
+name: Harden host
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - host/harden.sh
+      - host/harden.version
+      - host/infra-health.sh
+      - scripts/vendor-harden.sh
+      - .github/workflows/harden-host.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: harden-host
+  cancel-in-progress: false
+
+jobs:
+  harden:
+    if: github.event_name == 'workflow_dispatch' || vars.INFRA_DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - name: Verify vendored host hardening
+        run: scripts/vendor-harden.sh --check
+
+      - name: Validate required configuration
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+          TS_OAUTH_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
+        run: |
+          set -euo pipefail
+          : "${SSH_HOST:?set repository secret SSH_HOST}"
+          : "${SSH_USER:?set repository secret SSH_USER}"
+          : "${SSH_PRIVATE_KEY:?set repository secret SSH_PRIVATE_KEY}"
+          : "${SSH_KNOWN_HOSTS:?set repository secret SSH_KNOWN_HOSTS}"
+          : "${TS_OAUTH_CLIENT_ID:?set repository secret TS_OAUTH_CLIENT_ID}"
+          : "${TS_OAUTH_SECRET:?set repository secret TS_OAUTH_SECRET}"
+
+      - name: Join tailnet
+        uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: tag:ci
+
+      - name: Configure SSH
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          install -d -m 0700 "$HOME/.ssh"
+          printf '%s\n' "$SSH_PRIVATE_KEY" > "$HOME/.ssh/id_ed25519"
+          chmod 0600 "$HOME/.ssh/id_ed25519"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          [[ -s $HOME/.ssh/known_hosts ]] || { echo "SSH_KNOWN_HOSTS is empty" >&2; exit 1; }
+          chmod 0600 "$HOME/.ssh/known_hosts"
+
+          {
+            printf 'Host target\n'
+            printf '  HostName %s\n' "$SSH_HOST"
+            printf '  User %s\n' "$SSH_USER"
+            printf '  Port 22\n'
+            printf '  IdentityFile %s\n' "$HOME/.ssh/id_ed25519"
+            printf '  IdentitiesOnly yes\n'
+            printf '  StrictHostKeyChecking yes\n'
+            printf '  UserKnownHostsFile %s\n' "$HOME/.ssh/known_hosts"
+          } > "$HOME/.ssh/config"
+          chmod 0600 "$HOME/.ssh/config"
+
+      - name: Apply host hardening
+        run: |
+          set -euo pipefail
+          scp -q host/harden.sh target:/tmp/yz-harden.sh
+          ssh target 'sudo install -m 0755 -o root -g root /tmp/yz-harden.sh /usr/local/sbin/yz-harden.sh && rm -f /tmp/yz-harden.sh'
+          ssh target 'sudo STACK_NAME=yz-infra bash /usr/local/sbin/yz-harden.sh'
+          ssh target 'sudo tail -n 40 /var/log/yz-infra-harden.log'
+
+      - name: Verify infra health
+        run: |
+          set -euo pipefail
+          scp -q host/infra-health.sh target:/tmp/yz-infra-health.sh
+          ssh target 'sudo install -m 0755 -o root -g root /tmp/yz-infra-health.sh /usr/local/sbin/yz-infra-health && rm -f /tmp/yz-infra-health.sh'
+          ssh target 'sudo /usr/local/sbin/yz-infra-health --skip-revision'

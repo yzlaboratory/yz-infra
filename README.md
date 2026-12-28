@@ -104,13 +104,13 @@ tofu -chdir=tofu apply tfplan
 
 ```sh
 tailscale status --json | jq -r '.BackendState'
-ssh deploy@<tailscale-ip> 'sudo cloud-init status --wait; sudo tail -n 80 /var/log/yz-harden.log'
+ssh deploy@<tailscale-ip> 'sudo cloud-init status --wait; sudo tail -n 80 /var/log/yz-infra-harden.log'
 ```
 
 If the join failed **and** you set `ssh_source_cidrs`, the hardening script opens public SSH as a fallback. Use the public IP in that case:
 
 ```sh
-ssh deploy@<server_ipv4> 'sudo cloud-init status --wait; sudo tail -n 80 /var/log/yz-harden.log'
+ssh deploy@<server_ipv4> 'sudo cloud-init status --wait; sudo tail -n 80 /var/log/yz-infra-harden.log'
 ```
 
 The fallback is opened only when the script cannot confirm Tailscale is `Running`. Once Tailscale is up, UFW removes the public SSH rule. If Tailscale recovers after a failed run, re-run `harden.sh` so UFW deletes the stale fallback:
@@ -423,7 +423,7 @@ Set `APP_DOMAIN`, `APP_PORT`, and the bootstrap values in that file before the f
 
 - **No public SSH after bootstrap.** Port 22 is reachable only over Tailscale. The Hetzner firewall also blocks 22 unless you explicitly add bootstrap CIDRs.
 - **Deploys are brief restarts.** Compose replaces containers; there is no blue/green. A few seconds of downtime per deploy is expected for personal tools.
-- **Shared host hardening.** `host/harden.sh` is vendored from [`yzlaboratory/yz-host`](https://github.com/yzlaboratory/yz-host) and pinned in `host/harden.version`; never edit it by hand. CI and the provision workflow run `scripts/vendor-harden.sh --check`. Update with `scripts/vendor-harden.sh --update vX.Y.Z` and commit both files.
+- **Shared host hardening.** `host/harden.sh` is vendored from [`yzlaboratory/yz-host`](https://github.com/yzlaboratory/yz-host) and pinned in `host/harden.version`; never edit it by hand. CI and the provision workflow run `scripts/vendor-harden.sh --check`. Update with `scripts/vendor-harden.sh --update vX.Y.Z` and commit both files. Pushes touching the hardening files run the **Harden host** workflow, which installs the vendored script and re-runs it over Tailscale SSH; it can also be run manually with `workflow_dispatch`.
 - **Disk pressure.** Docker log rotation is set in `/etc/docker/daemon.json`; app compose files should set their own limits too. Watch disk and alerting in Grafana on `yz-observability`.
 - **Automatic reboots.** `unattended-upgrades` reboots at 04:30 when required. Containers restart because of `restart: unless-stopped`.
 - **Traefik state.** Certificates live in the `proxy-letsencrypt` volume and are included in the proxy backup hook. Repeated deletion can hit Let's Encrypt rate limits.
