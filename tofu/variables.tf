@@ -132,3 +132,9 @@ variable "app_subdomain" {
   type        = string
   default     = "auth"
 }
+
+variable "gameday_dns_zone" {
+  description = "Porkbun authoritative DNS zone hosting gameday (apex + www)."
+  type        = string
+  default     = "svthalexweiler.de"
+}
