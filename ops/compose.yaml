@@ -23,10 +23,16 @@ services:
       - /sys:/host/sys:ro
       - /proc:/host/proc:ro
       - /:/host/rootfs:ro,rslave
+      # cAdvisor needs the host cgroup/filesystem view for per-container metrics.
+      - /sys:/sys:ro
+      - /:/rootfs:ro
+      - /var/lib/docker:/var/lib/docker:ro
+      - /dev/disk:/dev/disk:ro
     networks:
       - proxy
     privileged: true
     pid: host
+    cgroup: host
     mem_limit: 384m
     logging:
       driver: json-file

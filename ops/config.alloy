@@ -68,6 +68,23 @@ loki.process "containers" {
       values = { level = "info" }
     }
   }
+
+  // gameday uses plain console.log/console.error; classify by stream.
+  stage.match {
+    selector = "{container=~\"gameday.*\", stream=\"stdout\"}"
+
+    stage.static_labels {
+      values = { level = "info" }
+    }
+  }
+
+  stage.match {
+    selector = "{container=~\"gameday.*\", stream=\"stderr\"}"
+
+    stage.static_labels {
+      values = { level = "error" }
+    }
+  }
 }
 
 loki.write "remote" {
@@ -86,6 +103,7 @@ prometheus.exporter.unix "host" {
 
 prometheus.exporter.cadvisor "containers" {
   docker_host            = "unix:///var/run/docker.sock"
+  docker_only            = true
   store_container_labels = true
 }
 
@@ -99,10 +117,9 @@ prometheus.scrape "host_metrics" {
 }
 
 prometheus.scrape "traefik" {
-  targets = [{
-    "__address__" = "traefik:8080",
-    "service"     = "traefik",
-  }]
+  // Do not add a "service" target label: it collides with Traefik's own
+  // service label (gameday@docker, yz-auth@docker, traefik).
+  targets         = [{ "__address__" = "traefik:8080" }]
   metrics_path    = "/metrics"
   forward_to      = [prometheus.remote_write.remote.receiver]
   scrape_interval = "30s"
@@ -125,6 +142,13 @@ prometheus.exporter.blackbox "probes" {
     address = "https://auth.yzlaboratory.dev/health/ready"
     module  = "http_2xx"
     labels  = { service = "yz-auth" }
+  }
+
+  target {
+    name    = "gameday"
+    address = "https://svthalexweiler.de/"
+    module  = "http_2xx"
+    labels  = { service = "gameday" }
   }
 }
 
