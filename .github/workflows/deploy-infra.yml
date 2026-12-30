@@ -46,6 +46,7 @@ jobs:
           RESTIC_PASSWORD: ${{ secrets.RESTIC_PASSWORD }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          HEALTHCHECK_UPTIME_URL: ${{ secrets.HEALTHCHECK_UPTIME_URL }}
         run: |
           set -euo pipefail
           : "${SSH_HOST:?set repository secret SSH_HOST}"
@@ -59,6 +60,7 @@ jobs:
           : "${RESTIC_PASSWORD:?set repository secret RESTIC_PASSWORD}"
           : "${R2_ACCESS_KEY_ID:?set repository secret R2_ACCESS_KEY_ID}"
           : "${R2_SECRET_ACCESS_KEY:?set repository secret R2_SECRET_ACCESS_KEY}"
+          : "${HEALTHCHECK_UPTIME_URL:?set repository secret HEALTHCHECK_UPTIME_URL}"
           : "${OBS_HOST:?set repository variable OBS_HOST (yz-observability tailnet hostname or IP)}"
 
       - name: Join tailnet
@@ -178,6 +180,11 @@ jobs:
           ssh target 'sudo install -d -m 0700 /etc/yz-infra && sudo install -m 0600 /tmp/restic.env /etc/yz-infra/restic.env && rm -f /tmp/restic.env'
           rm -f "$RUNNER_TEMP/restic.env"
 
+          printf 'HEALTHCHECK_UPTIME_URL=%q\n' "$HEALTHCHECK_UPTIME_URL" > "$RUNNER_TEMP/uptime.env"
+          scp -q "$RUNNER_TEMP/uptime.env" target:/tmp/uptime.env
+          ssh target 'sudo install -m 0600 /tmp/uptime.env /etc/yz-infra/uptime.env && rm -f /tmp/uptime.env'
+          rm -f "$RUNNER_TEMP/uptime.env"
+
       - name: Start proxy and ops
         if: steps.health.outputs.skip != 'true'
         run: |
@@ -191,8 +198,9 @@ jobs:
           set -euo pipefail
           ssh target 'sudo install -m 0755 /srv/ops/restic/backup.sh /usr/local/sbin/yz-backup.sh'
           ssh target 'sudo install -m 0755 /srv/ops/restic/backup-volume.sh /usr/local/sbin/yz-backup-volume.sh'
-          ssh target 'sudo install -m 0644 /srv/ops/systemd/yz-backup.service /srv/ops/systemd/yz-backup.timer /etc/systemd/system/'
-          ssh target 'sudo systemctl daemon-reload && sudo systemctl enable --now yz-backup.timer'
+          ssh target 'sudo install -m 0755 /srv/ops/uptime-check.sh /usr/local/sbin/yz-uptime-check.sh'
+          ssh target 'sudo install -m 0644 /srv/ops/systemd/yz-backup.service /srv/ops/systemd/yz-backup.timer /srv/ops/systemd/yz-uptime-check.service /srv/ops/systemd/yz-uptime-check.timer /etc/systemd/system/'
+          ssh target 'sudo systemctl daemon-reload && sudo systemctl enable --now yz-backup.timer yz-uptime-check.timer'
 
       - name: Initialize restic and run first backup
         if: steps.health.outputs.skip != 'true'

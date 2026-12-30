@@ -20,7 +20,7 @@ jobs:
         run: scripts/vendor-harden.sh --check
 
       - name: ShellCheck
-        run: shellcheck -S warning host/*.sh ops/restic/*.sh proxy/*.sh scripts/*.sh apps/example/backup.sh.example
+        run: shellcheck -S warning host/*.sh ops/*.sh ops/restic/*.sh proxy/*.sh scripts/*.sh apps/example/backup.sh.example
 
       - name: Actionlint
         env:
