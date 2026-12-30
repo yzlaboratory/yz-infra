@@ -29,6 +29,7 @@ jobs:
       RESTIC_REPOSITORY: ${{ vars.RESTIC_REPOSITORY }}
       RESTIC_CHECK: ${{ vars.RESTIC_CHECK || '0' }}
       OBS_HOST: ${{ vars.OBS_HOST }}
+      OBS_URL_SCHEME: ${{ vars.OBS_URL_SCHEME || 'http' }}
 
     steps:
       - name: Check out repository
@@ -156,9 +157,9 @@ jobs:
           rm -f "$RUNNER_TEMP/proxy.env"
 
           {
-            printf 'OBS_LOKI_URL=http://%s:3100/loki/api/v1/push\n' "$OBS_HOST"
-            printf 'OBS_MIMIR_URL=http://%s:9009/api/v1/push\n' "$OBS_HOST"
-            printf 'OBS_TEMPO_URL=http://%s:4318\n' "$OBS_HOST"
+            printf 'OBS_LOKI_URL=%s://%s:3100/loki/api/v1/push\n' "$OBS_URL_SCHEME" "$OBS_HOST"
+            printf 'OBS_MIMIR_URL=%s://%s:9009/api/v1/push\n' "$OBS_URL_SCHEME" "$OBS_HOST"
+            printf 'OBS_TEMPO_URL=%s://%s:4318\n' "$OBS_URL_SCHEME" "$OBS_HOST"
           } > "$RUNNER_TEMP/ops.env"
           scp -q "$RUNNER_TEMP/ops.env" target:/tmp/ops.env
           ssh target 'install -m 0600 /tmp/ops.env /srv/ops/.env && rm -f /tmp/ops.env'

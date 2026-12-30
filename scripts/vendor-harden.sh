@@ -60,8 +60,8 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
 base="https://raw.githubusercontent.com/${REPO}/${version}"
-curl -fsSL --retry 3 --retry-delay 2 "${base}/harden.sh" -o "$tmp/harden.sh"
-curl -fsSL --retry 3 --retry-delay 2 "${base}/harden.sh.sha256" -o "$tmp/harden.sh.sha256"
+curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 --retry-delay 2 "${base}/harden.sh" -o "$tmp/harden.sh"
+curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 --retry-delay 2 "${base}/harden.sh.sha256" -o "$tmp/harden.sh.sha256"
 
 expected=$(awk 'NR==1 {print $1}' "$tmp/harden.sh.sha256")
 if command -v sha256sum >/dev/null 2>&1; then
@@ -91,5 +91,9 @@ case $mode in
   sync)
     install -m 0755 "$tmp/harden.sh" "$TARGET"
     echo "synced host/harden.sh to yz-host ${version}"
+    ;;
+  *)
+    echo "unknown mode: $mode" >&2
+    exit 1
     ;;
 esac

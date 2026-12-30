@@ -27,7 +27,7 @@ jobs:
           SHELLCHECK_OPTS: -e SC2029
         run: |
           set -euo pipefail
-          go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
+          go install github.com/rhysd/actionlint/cmd/actionlint@03d0035246f3e81f36aed592ffb4bebf33a03106
           "$(go env GOPATH)/bin/actionlint"
 
       - name: Set up OpenTofu
@@ -37,3 +37,29 @@ jobs:
 
       - name: OpenTofu format
         run: tofu -chdir=tofu fmt -check -recursive
+
+  sonar:
+    name: SonarQube Cloud
+    needs: lint
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false
+    runs-on: ubuntu-latest
+    env:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+
+      - name: Require SONAR_TOKEN on main
+        if: github.event_name == 'push' && env.SONAR_TOKEN == ''
+        run: |
+          echo "::error::SONAR_TOKEN is required on main so the SonarQube quality gate blocks the pipeline"
+          exit 1
+
+      - name: SonarQube Cloud scan
+        if: env.SONAR_TOKEN != ''
+        uses: SonarSource/sonarqube-scan-action@v9
+        with:
+          args: >
+            -Dsonar.qualitygate.wait=true

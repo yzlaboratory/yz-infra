@@ -16,10 +16,8 @@ if [[ -n $container && $(docker inspect -f '{{.State.Running}}' "$container" 2>/
   start_after=1
 fi
 cleanup() {
-  if [[ $start_after -eq 1 ]]; then
-    if ! docker compose start "$service" >/dev/null 2>&1; then
-      echo "WARNING: could not restart $service" >&2
-    fi
+  if [[ $start_after -eq 1 ]] && ! docker compose start "$service" >/dev/null 2>&1; then
+    echo "WARNING: could not restart $service" >&2
   fi
 }
 trap cleanup EXIT

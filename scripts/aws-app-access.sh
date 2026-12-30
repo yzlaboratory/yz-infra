@@ -21,16 +21,19 @@ EOF
 }
 
 require() {
-  command -v "$1" >/dev/null 2>&1 || { echo "missing $1" >&2; exit 1; }
+  local command_name=$1
+  command -v "$command_name" >/dev/null 2>&1 || { echo "missing $command_name" >&2; exit 1; }
 }
 
 validate_app() {
-  [[ $1 =~ $APP_PATTERN ]] || { echo "invalid app name: $1" >&2; exit 1; }
+  local app=$1
+  [[ $app =~ $APP_PATTERN ]] || { echo "invalid app name: $app" >&2; exit 1; }
 }
 
 validate_prefix() {
-  [[ $1 =~ ^/[a-z0-9/_-]+$ ]] || { echo "invalid prefix: $1" >&2; exit 1; }
-  [[ $1 != */ ]] || { echo "prefix must not end with /: $1" >&2; exit 1; }
+  local prefix=$1
+  [[ $prefix =~ ^/[a-z0-9/_-]+$ ]] || { echo "invalid prefix: $prefix" >&2; exit 1; }
+  [[ $prefix != */ ]] || { echo "prefix must not end with /: $prefix" >&2; exit 1; }
 }
 
 policy_document() {
