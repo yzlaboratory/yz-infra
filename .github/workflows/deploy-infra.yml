@@ -143,6 +143,7 @@ jobs:
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           HEALTHCHECK_URL: ${{ secrets.HEALTHCHECK_URL }}
+          HEALTHCHECK_UPTIME_URL: ${{ secrets.HEALTHCHECK_UPTIME_URL }}
         run: |
           set -euo pipefail
           umask 077
