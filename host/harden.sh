@@ -66,6 +66,10 @@ apt_install() {
   DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "$@"
 }
 
+https_curl() {
+  curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 "$@"
+}
+
 log "installing base packages"
 apt_update
 apt_install curl ca-certificates gnupg jq ufw restic rsync openssh-client iptables
@@ -82,7 +86,7 @@ timedatectl set-ntp true || log "warning: could not enable NTP"
 
 log "installing Docker"
 install -d -m 0755 /etc/apt/keyrings
-curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+https_curl https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
 chmod a+r /etc/apt/keyrings/docker.asc
 
 DOCKER_CODENAME=${VERSION_CODENAME:-}
@@ -196,9 +200,9 @@ if [[ $ENABLE_TAILSCALE == "1" ]]; then
   log "installing Tailscale"
   install -d -m 0755 /usr/share/keyrings
   TS_CODENAME=${VERSION_CODENAME:-noble}
-  curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 "https://pkgs.tailscale.com/stable/ubuntu/${TS_CODENAME}.noarmor.gpg" \
+  https_curl "https://pkgs.tailscale.com/stable/ubuntu/${TS_CODENAME}.noarmor.gpg" \
     -o /usr/share/keyrings/tailscale-archive-keyring.gpg
-  curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 "https://pkgs.tailscale.com/stable/ubuntu/${TS_CODENAME}.tailscale-keyring.list" \
+  https_curl "https://pkgs.tailscale.com/stable/ubuntu/${TS_CODENAME}.tailscale-keyring.list" \
     -o /etc/apt/sources.list.d/tailscale.list
   apt_update
   apt_install tailscale
