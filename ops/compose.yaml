@@ -28,11 +28,16 @@ services:
       - /:/rootfs:ro
       - /var/lib/docker:/var/lib/docker:ro
       - /dev/disk:/dev/disk:ro
+      - /run/containerd:/run/containerd:ro
+      - /run/udev:/run/udev:ro
     networks:
       - proxy
     privileged: true
     pid: host
     cgroup: host
+    # Keep constants.hostname stable across container recreates so Mimir
+    # series don't churn on every deploy.
+    hostname: yz-vps
     mem_limit: 384m
     logging:
       driver: json-file
