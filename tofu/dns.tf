@@ -19,7 +19,7 @@ resource "porkbun_dns_record" "auth_aaaa" {
 # before the first apply so Terraform adopts them instead of creating duplicates.
 locals {
   gameday_dns_records = {
-    apex = ""
+    apex = null
     www  = "www"
   }
 }
